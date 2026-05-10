@@ -3,6 +3,7 @@
 namespace App\Filament\Auth;
 
 use DanHarrin\LivewireRateLimiting\Exceptions\TooManyRequestsException;
+use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\Component;
 use Filament\Forms\Components\TextInput;
 use Filament\Http\Responses\Auth\Contracts\LoginResponse;
@@ -19,11 +20,34 @@ class TreesLogin extends Login
     {
         return TextInput::make('login')
             ->label('Username / Email')
+            ->prefixIcon('heroicon-o-at-symbol')
             ->required()
             ->maxLength(255)
             ->autofocus()
             ->autocomplete('username')
             ->extraInputAttributes(['tabindex' => 1]);
+    }
+
+    protected function getPasswordFormComponent(): Component
+    {
+        return TextInput::make('password')
+            ->label('Password')
+            ->prefixIcon('heroicon-o-lock-closed')
+            ->password()
+            ->revealable(filament()->arePasswordsRevealable())
+            ->autocomplete('current-password')
+            ->required()
+            ->extraInputAttributes(['tabindex' => 2]);
+    }
+
+    protected function getRememberFormComponent(): Component
+    {
+        return Checkbox::make('remember')
+            ->label('Remember me selama 3 hari')
+            ->accepted()
+            ->default(true)
+            ->required()
+            ->helperText('Wajib dicentang. Untuk keamanan, sistem akan meminta login ulang maksimal setelah 3 hari.');
     }
 
     public function authenticate(): ?LoginResponse
@@ -65,6 +89,12 @@ class TreesLogin extends Login
             $this->throwFailureValidationException();
         }
 
+        if (! $remember) {
+            throw ValidationException::withMessages([
+                'data.remember' => 'Remember me wajib dicentang.',
+            ]);
+        }
+
         $user = Filament::auth()->user();
 
         if (
@@ -77,6 +107,7 @@ class TreesLogin extends Login
         }
 
         session()->regenerate();
+        session(['auth_max_until' => now()->addDays(3)->timestamp]);
 
         return app(LoginResponse::class);
     }

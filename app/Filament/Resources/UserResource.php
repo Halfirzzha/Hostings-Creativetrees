@@ -3,6 +3,8 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\UserResource\Pages;
+use App\Filament\Resources\UserResource\RelationManagers\HostingsRelationManager;
+use App\Filament\Resources\UserResource\RelationManagers\OrdersRelationManager;
 use App\Models\City;
 use App\Models\Country;
 use App\Models\PostalCode;
@@ -25,11 +27,23 @@ class UserResource extends Resource
 
     protected static ?string $navigationIcon = 'heroicon-o-users';
 
-    protected static ?string $navigationGroup = 'Access Management';
+    protected static ?string $navigationGroup = 'Customers';
 
-    protected static ?int $navigationSort = 5;
+    protected static ?int $navigationSort = 1;
 
     protected static ?string $recordTitleAttribute = 'name';
+
+    public static function getNavigationBadge(): ?string
+    {
+        $count = \App\Models\User::query()->where('status', 'active')->count();
+
+        return $count > 0 ? (string) $count : null;
+    }
+
+    public static function getNavigationBadgeColor(): string
+    {
+        return 'primary';
+    }
 
     public static function getModelLabel(): string
     {
@@ -439,7 +453,10 @@ class UserResource extends Resource
 
     public static function getRelations(): array
     {
-        return [];
+        return [
+            HostingsRelationManager::class,
+            OrdersRelationManager::class,
+        ];
     }
 
     public static function getPages(): array

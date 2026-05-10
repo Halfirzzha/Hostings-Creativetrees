@@ -35,4 +35,11 @@ return [
         ],
     ],
 
+    /*
+     | Midtrans & WHM TIDAK dikonfigurasi di sini.
+     | Keduanya dikelola melalui database:
+     |   - Midtrans  → tabel midtrans_settings  (MidtransSetting model)
+     |   - WHM       → tabel whm_servers         (WhmServer model)
+     */
+
 ];

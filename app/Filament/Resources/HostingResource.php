@@ -3,9 +3,16 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\HostingResource\Pages;
+use App\Filament\Resources\HostingResource\RelationManagers\OrdersRelationManager;
+use App\Filament\Resources\HostingResource\RelationManagers\ProvisioningJobsRelationManager;
 use App\Models\Hosting;
+use App\Models\HostingPlan;
+use App\Models\ProvisioningJob;
+use App\Models\User;
+use App\Support\StorageUnit;
 use Filament\Forms;
 use Filament\Forms\Form;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
@@ -21,7 +28,7 @@ class HostingResource extends Resource
 
     protected static ?string $navigationGroup = 'Infrastructure';
 
-    protected static ?int $navigationSort = 10;
+    protected static ?int $navigationSort = 3;
 
     protected static ?string $recordTitleAttribute = 'name';
 
@@ -44,6 +51,19 @@ class HostingResource extends Resource
                         Forms\Components\Tabs\Tab::make('General')
                             ->icon('heroicon-o-server-stack')
                             ->schema([
+                                Forms\Components\Select::make('user_id')
+                                    ->label('Pemilik / Pelanggan')
+                                    ->relationship('user', 'name')
+                                    ->getOptionLabelFromRecordUsing(fn (User $record): string =>
+                                        "{$record->name} ({$record->email})"
+                                    )
+                                    ->searchable()
+                                    ->preload()
+                                    ->nullable()
+                                    ->prefixIcon('heroicon-o-user')
+                                    ->helperText('Hubungkan akun hosting ini ke pelanggan.')
+                                    ->columnSpanFull(),
+
                                 Forms\Components\TextInput::make('name')
                                     ->required()
                                     ->maxLength(255)
@@ -91,6 +111,18 @@ class HostingResource extends Resource
                                     ->required()
                                     ->maxLength(255)
                                     ->prefixIcon('heroicon-o-building-office-2'),
+                                Forms\Components\Select::make('whm_server_id')
+                                    ->label('WHM Setting')
+                                    ->relationship('whmServer', 'name')
+                                    ->searchable()
+                                    ->preload()
+                                    ->prefixIcon('heroicon-o-cog-6-tooth'),
+                                Forms\Components\Select::make('hosting_plan_id')
+                                    ->label('Hosting Plan')
+                                    ->relationship('hostingPlan', 'name')
+                                    ->searchable()
+                                    ->preload()
+                                    ->prefixIcon('heroicon-o-rectangle-stack'),
                                 Forms\Components\Select::make('status')
                                     ->options([
                                         'active' => 'Active',
@@ -123,47 +155,62 @@ class HostingResource extends Resource
                         Forms\Components\Tabs\Tab::make('Plan & Usage')
                             ->icon('heroicon-o-chart-bar')
                             ->schema([
-                                Forms\Components\TimePicker::make('setup_date')
+                                Forms\Components\DateTimePicker::make('setup_date')
+                                    ->label('Tanggal Setup')
                                     ->seconds(false)
-                                    ->required(),
+                                    ->displayFormat('d/m/Y H:i')
+                                    ->nullable(),
                                 Forms\Components\DatePicker::make('expiry_date')
-                                    ->required(),
+                                    ->label('Tanggal Kedaluwarsa')
+                                    ->nullable(),
                                 Forms\Components\TextInput::make('quota')
-                                    ->required()
-                                    ->maxLength(255)
-                                    ->afterStateHydrated(function (?string $state, callable $set): void {
-                                        $set('quota', static::formatUsageWithUnit($state));
+                                    ->label('Quota')
+                                    ->nullable()
+                                    ->afterStateHydrated(function (int|string|null $state, callable $set): void {
+                                        $set('quota', $state !== null ? StorageUnit::formatFromMb((int) $state) : null);
                                     })
                                     ->live(onBlur: true)
                                     ->afterStateUpdated(function (?string $state, callable $set): void {
-                                        $set('quota', static::formatUsageWithUnit($state));
+                                        if ($state !== null) {
+                                            $mb = StorageUnit::parseToMb($state);
+                                            $set('quota', $mb !== null ? StorageUnit::formatFromMb($mb) : null);
+                                        }
                                     })
-                                    ->dehydrateStateUsing(fn (?string $state): ?string => static::parseUsageToBaseValue($state))
-                                    ->prefixIcon('heroicon-o-circle-stack'),
+                                    ->dehydrateStateUsing(fn (?string $state): ?int => StorageUnit::parseToMb($state))
+                                    ->prefixIcon('heroicon-o-circle-stack')
+                                    ->helperText('Contoh: 50 GB, 1.5 TB, 500 MB. Disimpan otomatis dalam MB.'),
                                 Forms\Components\TextInput::make('disk_usage')
-                                    ->required()
-                                    ->maxLength(255)
-                                    ->afterStateHydrated(function (?string $state, callable $set): void {
-                                        $set('disk_usage', static::formatUsageWithUnit($state));
+                                    ->label('Disk Usage')
+                                    ->nullable()
+                                    ->afterStateHydrated(function (int|string|null $state, callable $set): void {
+                                        $set('disk_usage', $state !== null ? StorageUnit::formatFromMb((int) $state) : null);
                                     })
                                     ->live(onBlur: true)
                                     ->afterStateUpdated(function (?string $state, callable $set): void {
-                                        $set('disk_usage', static::formatUsageWithUnit($state));
+                                        if ($state !== null) {
+                                            $mb = StorageUnit::parseToMb($state);
+                                            $set('disk_usage', $mb !== null ? StorageUnit::formatFromMb($mb) : null);
+                                        }
                                     })
-                                    ->dehydrateStateUsing(fn (?string $state): ?string => static::parseUsageToBaseValue($state))
-                                    ->prefixIcon('heroicon-o-circle-stack'),
+                                    ->dehydrateStateUsing(fn (?string $state): ?int => StorageUnit::parseToMb($state))
+                                    ->prefixIcon('heroicon-o-circle-stack')
+                                    ->helperText('Contoh: 120 GB. Disimpan dalam MB, tampil otomatis human-friendly.'),
                                 Forms\Components\TextInput::make('bandwidth_usage')
-                                    ->required()
-                                    ->maxLength(255)
-                                    ->afterStateHydrated(function (?string $state, callable $set): void {
-                                        $set('bandwidth_usage', static::formatUsageWithUnit($state));
+                                    ->label('Bandwidth Usage')
+                                    ->nullable()
+                                    ->afterStateHydrated(function (int|string|null $state, callable $set): void {
+                                        $set('bandwidth_usage', $state !== null ? StorageUnit::formatFromMb((int) $state) : null);
                                     })
                                     ->live(onBlur: true)
                                     ->afterStateUpdated(function (?string $state, callable $set): void {
-                                        $set('bandwidth_usage', static::formatUsageWithUnit($state));
+                                        if ($state !== null) {
+                                            $mb = StorageUnit::parseToMb($state);
+                                            $set('bandwidth_usage', $mb !== null ? StorageUnit::formatFromMb($mb) : null);
+                                        }
                                     })
-                                    ->dehydrateStateUsing(fn (?string $state): ?string => static::parseUsageToBaseValue($state))
-                                    ->prefixIcon('heroicon-o-arrows-right-left'),
+                                    ->dehydrateStateUsing(fn (?string $state): ?int => StorageUnit::parseToMb($state))
+                                    ->prefixIcon('heroicon-o-arrows-right-left')
+                                    ->helperText('Contoh: 2 TB, 980 GB. Otomatis tampil human-friendly di tabel.'),
                                 Forms\Components\TextInput::make('package')
                                     ->required()
                                     ->maxLength(255)
@@ -185,7 +232,9 @@ class HostingResource extends Resource
                 Tables\Columns\TextColumn::make('name')
                     ->icon('heroicon-o-tag')
                     ->searchable()
-                    ->sortable(),
+                    ->sortable()
+                    ->description(fn (Hosting $record): string => $record->user?->name ?? '—'),
+
                 Tables\Columns\TextColumn::make('domain')
                     ->icon('heroicon-o-globe-alt')
                     ->url(fn (Hosting $record): ?string => static::normalizeUrl($record->domain))
@@ -218,23 +267,33 @@ class HostingResource extends Resource
                     ->icon('heroicon-o-building-office-2')
                     ->searchable()
                     ->sortable(),
+                Tables\Columns\TextColumn::make('whmServer.name')
+                    ->label('WHM Setting')
+                    ->icon('heroicon-o-cog-6-tooth')
+                    ->sortable()
+                    ->toggleable(),
+                Tables\Columns\TextColumn::make('hostingPlan.name')
+                    ->label('Plan')
+                    ->icon('heroicon-o-rectangle-stack')
+                    ->sortable()
+                    ->toggleable(),
                 Tables\Columns\TextColumn::make('expiry_date')
                     ->icon('heroicon-o-calendar-days')
                     ->date()
                     ->sortable(),
                 Tables\Columns\TextColumn::make('quota')
                     ->icon('heroicon-o-circle-stack')
-                    ->formatStateUsing(fn (?string $state): ?string => static::formatUsageWithUnit($state))
+                    ->formatStateUsing(fn (int|null $state): string => StorageUnit::formatFromMb($state))
                     ->sortable(),
                 Tables\Columns\TextColumn::make('disk_usage')
                     ->label('Disk Usage')
                     ->icon('heroicon-o-circle-stack')
-                    ->formatStateUsing(fn (?string $state): ?string => static::formatUsageWithUnit($state))
+                    ->formatStateUsing(fn (int|null $state): string => StorageUnit::formatFromMb($state))
                     ->sortable(),
                 Tables\Columns\TextColumn::make('bandwidth_usage')
                     ->label('Bandwidth Usage')
                     ->icon('heroicon-o-arrows-right-left')
-                    ->formatStateUsing(fn (?string $state): ?string => static::formatUsageWithUnit($state))
+                    ->formatStateUsing(fn (int|null $state): string => StorageUnit::formatFromMb($state))
                     ->sortable(),
                 Tables\Columns\BadgeColumn::make('status')
                     ->icon('heroicon-o-check-badge')
@@ -256,13 +315,98 @@ class HostingResource extends Resource
             ->filters([
                 Tables\Filters\SelectFilter::make('status')
                     ->options([
-                        'active' => 'Active',
-                        'inactive' => 'Inactive',
+                        'active'    => 'Active',
+                        'inactive'  => 'Inactive',
                         'suspended' => 'Suspended',
                     ]),
+                Tables\Filters\SelectFilter::make('user_id')
+                    ->label('Pelanggan')
+                    ->relationship('user', 'name')
+                    ->searchable()
+                    ->preload(),
+                Tables\Filters\SelectFilter::make('whm_server_id')
+                    ->label('WHM Server')
+                    ->relationship('whmServer', 'name'),
                 Tables\Filters\TrashedFilter::make(),
             ])
             ->actions([
+                Tables\Actions\Action::make('openCpanel')
+                    ->label('cPanel')
+                    ->icon('heroicon-o-arrow-top-right-on-square')
+                    ->color('primary')
+                    ->url(fn (Hosting $record): string => filled($record->access_cpanel) ? $record->access_cpanel : '#')
+                    ->openUrlInNewTab()
+                    ->tooltip('Login ke cPanel')
+                    ->visible(fn (Hosting $record): bool => filled($record->access_cpanel)),
+
+                Tables\Actions\Action::make('provision')
+                    ->label('Provision')
+                    ->icon('heroicon-o-play')
+                    ->color('success')
+                    ->requiresConfirmation()
+                    ->action(function (Hosting $record): void {
+                        static::enqueueProvisioningAction($record, 'create');
+                    }),
+                Tables\Actions\Action::make('suspend')
+                    ->label('Suspend')
+                    ->icon('heroicon-o-pause')
+                    ->color('warning')
+                    ->requiresConfirmation()
+                    ->action(function (Hosting $record): void {
+                        static::enqueueProvisioningAction($record, 'suspend');
+                    }),
+                Tables\Actions\Action::make('unsuspend')
+                    ->label('Unsuspend')
+                    ->icon('heroicon-o-play-circle')
+                    ->color('info')
+                    ->requiresConfirmation()
+                    ->action(function (Hosting $record): void {
+                        static::enqueueProvisioningAction($record, 'unsuspend');
+                    }),
+                Tables\Actions\Action::make('terminate')
+                    ->label('Terminate')
+                    ->icon('heroicon-o-trash')
+                    ->color('danger')
+                    ->requiresConfirmation()
+                    ->action(function (Hosting $record): void {
+                        static::enqueueProvisioningAction($record, 'terminate');
+                    }),
+                Tables\Actions\Action::make('changePackage')
+                    ->label('Change Package')
+                    ->icon('heroicon-o-arrow-path-rounded-square')
+                    ->color('gray')
+                    ->form([
+                        Forms\Components\Select::make('hosting_plan_id')
+                            ->label('Target Hosting Plan')
+                            ->options(fn (): array => HostingPlan::query()->where('status', 'active')->orderBy('name')->pluck('name', 'id')->all())
+                            ->required(),
+                    ])
+                    ->action(function (Hosting $record, array $data): void {
+                        $planId = (int) ($data['hosting_plan_id'] ?? 0);
+
+                        if ($planId > 0) {
+                            $record->update(['hosting_plan_id' => $planId]);
+                        }
+
+                        static::enqueueProvisioningAction($record->fresh(), 'change_package', [
+                            'hosting_plan_id' => $planId,
+                        ]);
+                    }),
+                Tables\Actions\Action::make('resetPassword')
+                    ->label('Reset Password')
+                    ->icon('heroicon-o-key')
+                    ->color('warning')
+                    ->requiresConfirmation()
+                    ->action(function (Hosting $record): void {
+                        static::enqueueProvisioningAction($record, 'reset_password');
+                    }),
+                Tables\Actions\Action::make('sync')
+                    ->label('Sync')
+                    ->icon('heroicon-o-arrow-path')
+                    ->color('info')
+                    ->action(function (Hosting $record): void {
+                        static::enqueueProvisioningAction($record, 'sync');
+                    }),
                 Tables\Actions\EditAction::make(),
                 Tables\Actions\DeleteAction::make(),
                 Tables\Actions\RestoreAction::make(),
@@ -279,7 +423,10 @@ class HostingResource extends Resource
 
     public static function getRelations(): array
     {
-        return [];
+        return [
+            ProvisioningJobsRelationManager::class,
+            OrdersRelationManager::class,
+        ];
     }
 
     public static function getPages(): array
@@ -314,87 +461,20 @@ class HostingResource extends Resource
         return "https://{$value}";
     }
 
-    protected static function normalizeThousandsInput(?string $value): ?string
+    protected static function enqueueProvisioningAction(Hosting $hosting, string $action, array $payload = []): void
     {
-        $digitsOnly = preg_replace('/\D+/', '', (string) $value);
+        $job = ProvisioningJob::enqueue([
+            'hosting_id' => $hosting->id,
+            'whm_server_id' => $hosting->whm_server_id,
+            'requested_by' => auth()->id(),
+            'action' => $action,
+            'request_payload' => $payload,
+        ]);
 
-        if ($digitsOnly === '') {
-            return null;
-        }
-
-        return ltrim($digitsOnly, '0') === '' ? '0' : ltrim($digitsOnly, '0');
-    }
-
-    protected static function parseUsageToBaseValue(?string $value): ?string
-    {
-        $value = trim((string) $value);
-
-        if ($value === '') {
-            return null;
-        }
-
-        $upper = strtoupper($value);
-        $numericPart = preg_replace('/[^0-9.,]+/', '', $upper) ?? '';
-
-        $lastDot = strrpos($numericPart, '.');
-        $lastComma = strrpos($numericPart, ',');
-        $decimalSeparator = null;
-
-        if ($lastDot !== false || $lastComma !== false) {
-            if ($lastDot === false) {
-                $decimalSeparator = ',';
-            } elseif ($lastComma === false) {
-                $decimalSeparator = '.';
-            } else {
-                $decimalSeparator = $lastDot > $lastComma ? '.' : ',';
-            }
-        }
-
-        if ($decimalSeparator !== null) {
-            $thousandSeparator = $decimalSeparator === '.' ? ',' : '.';
-            $numericPart = str_replace($thousandSeparator, '', $numericPart);
-            $numericPart = str_replace($decimalSeparator, '.', $numericPart);
-        }
-
-        if ($numericPart === '' || ! is_numeric($numericPart)) {
-            return static::normalizeThousandsInput($value);
-        }
-
-        $number = (float) $numericPart;
-        $multiplier = 1;
-
-        if (str_contains($upper, 'GB')) {
-            $multiplier = 1000;
-        } elseif (str_contains($upper, 'KB')) {
-            $multiplier = 0.001;
-        }
-
-        $baseValue = (int) round($number * $multiplier);
-
-        return (string) max(0, $baseValue);
-    }
-
-    protected static function formatUsageWithUnit(?string $value): ?string
-    {
-        $normalized = static::parseUsageToBaseValue($value);
-
-        if ($normalized === null) {
-            return null;
-        }
-
-        $amount = (int) $normalized;
-
-        if ($amount >= 1000) {
-            $gbValue = number_format($amount / 1000, 2, '.', '');
-            $gbValue = rtrim(rtrim($gbValue, '0'), '.');
-
-            return $gbValue . ' GB';
-        }
-
-        if ($amount >= 100) {
-            return number_format($amount, 0, ',', '.') . ' MB';
-        }
-
-        return number_format($amount, 0, ',', '.') . ' KB';
+        Notification::make()
+            ->title("Job {$action} berhasil diantrikan")
+            ->body("Job ID #{$job->id} status {$job->status}.")
+            ->success()
+            ->send();
     }
 }

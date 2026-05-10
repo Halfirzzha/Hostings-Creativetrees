@@ -64,3 +64,57 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 ## License
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+
+## Portal Hosting Production Ops
+
+### Core Services
+
+- `laravel.test`: main app + Filament panel
+- `reverb`: websocket server for realtime events
+- `queue`: background worker (`queue:work`)
+- `scheduler`: cron runner (`schedule:work`)
+- `pgsql`, `redis`, `mailpit`, `adminer`
+
+### Run Stack
+
+```bash
+docker compose -f compose.yaml up -d --build
+```
+
+### Critical Health Checks
+
+```bash
+docker compose exec -T laravel.test php artisan system:go-live-check
+docker compose exec -T laravel.test php artisan route:list | grep midtrans
+docker compose exec -T laravel.test php artisan schedule:list
+```
+
+### Midtrans Cutover Production
+
+Dry-run checklist:
+
+```bash
+docker compose exec -T laravel.test php artisan midtrans:cutover-production
+```
+
+Apply switch to production (only after checklist pass):
+
+```bash
+docker compose exec -T laravel.test php artisan midtrans:cutover-production --apply
+```
+
+### Retry Failed Midtrans Webhooks (Manual)
+
+```bash
+docker compose exec -T laravel.test php artisan midtrans:retry-failed-webhooks --limit=100
+```
+
+### Production Checklist
+
+1. Rotate exposed Midtrans keys and update `Midtrans Settings`.
+2. Use `environment=production` only after sandbox UAT is green.
+3. Ensure `notification_url` points to:
+   `https://hostings.creativetreesgroup.com/api/midtrans/webhook`
+4. Keep `queue` and `scheduler` containers running 24/7.
+5. Monitor `creative/payment-webhook-logs` for failed signature/processing.
+6. Configure Telegram alert in `creative/telegram-alert-settings` and run `Test Alert`.
